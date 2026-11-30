@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Walk Tracker</title>
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Walk">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; font-family: -apple-system, system-ui, sans-serif;
+    color: #111; background: #fff; -webkit-user-select: none; user-select: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  header { padding: 8px 16px 4px; text-align: center; }
+  #miles { font-size: 76px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .unit { color: #555; font-size: 14px; }
+  .row { display: flex; justify-content: space-around; margin-top: 6px; }
+  .row b { display: block; font-size: 30px; font-variant-numeric: tabular-nums; }
+  #status, #awake { margin: 0; padding: 5px 12px; text-align: center; font-size: 14px; color: #555; }
+  #awake { background: #fff2c2; color: #111; }
+  #map { flex: 1; min-height: 120px; background: #e8eaed; }
+  nav { display: flex; gap: 10px; padding: 12px; }
+  button { font: inherit; border: 0; border-radius: 14px; background: #e7e9ee; color: #111; touch-action: manipulation; }
+  nav button { flex: 1; font-size: 20px; font-weight: 600; padding: 18px 4px; }
+  .go { background: #15803d; color: #fff; }
+  .stop { background: #b91c1c; color: #fff; }
+  .sheet { position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column;
+    padding: calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 12px); background: #fff; }
+  #list { flex: 1; overflow: auto; list-style: none; margin: 0; padding: 0; }
+  #list li { display: flex; gap: 8px; margin-bottom: 8px; }
+  .item { flex: 1; text-align: left; white-space: pre-line; padding: 12px; }
+  .del { color: #b91c1c; padding: 0 12px; }
+  .big { font-size: 20px; padding: 16px; }
+  #pocket { background: #000; color: #8a8f98; align-items: center; justify-content: center; gap: 18px; touch-action: none; }
+  #lockMiles { font-size: 88px; font-weight: 700; }
+  #lockTime { font-size: 36px; }
+  #unlock { margin-top: 50px; padding: 20px 28px; background: #1c1f24; color: #cfd3da; -webkit-touch-callout: none; }
+  #unlock.holding { background: #15803d; color: #fff; transition: background 1.2s linear; }
+</style>
+</head>
+<body>
+<header>
+  <div id="miles">0.00</div>
+  <div class="unit">miles</div>
+  <div class="row">
+    <div><b id="time">0:00</b><span class="unit">time</span></div>
+    <div><b id="pace">--:--</b><span class="unit">average per mile</span></div>
+  </div>
+</header>
+<p id="status">Ready</p>
+<p id="awake" hidden>Keep the screen on: set Settings &gt; Display &amp; Brightness &gt; Auto-Lock to Never while walking.</p>
+<div id="map"></div>
+<nav>
+  <button id="historyBtn">History</button>
+  <button id="start" class="go">Start walk</button>
+  <button id="pause" hidden>Pause</button>
+  <button id="lock" class="go" hidden>Pocket lock</button>
+  <button id="resume" class="go" hidden>Resume</button>
+  <button id="finish" class="stop" hidden>Finish</button>
+  <button id="export" hidden>Share GPX</button>
+  <button id="close" class="go" hidden>Done</button>
+</nav>
+
+<section id="history" class="sheet" hidden>
+  <h2>Your walks</h2>
+  <p id="total"></p>
+  <ul id="list"></ul>
+  <button id="historyClose" class="big">Close</button>
+</section>
+
+<section id="pocket" class="sheet" hidden>
+  <div id="lockMiles">0.00</div>
+  <div>miles</div>
+  <div id="lockTime">0:00</div>
+  <button id="unlock" class="big">Hold to unlock</button>
+</section>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin></script>
+<script src="track.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
