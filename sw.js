@@ -1,5 +1,5 @@
 // Network first so updates arrive; the saved copy is used with no signal.
-const CACHE = 'walk-v1';
+const CACHE = 'walk-v2';
 const SHELL = [
   './', 'index.html', 'track.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',

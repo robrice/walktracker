@@ -85,7 +85,30 @@ const Track = (() => {
       `<trk><name>Walk ${new Date(w.started).toISOString()}</name>\n${segs}\n</trk></gpx>\n`;
   }
 
-  return { metres, newWalk, elapsed, pause, resume, addFix, clock, miles, pace, segments, gpx };
+  // ---------- 5-minute position log (independent of walks) ----------
+  const PING_MS = 5 * 60 * 1000;
+  const pingDue = (lastT, now, every = PING_MS) => !lastT || now - lastT >= every;
+
+  const csvCell = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+
+  // pings = [{t, lat, lon, acc, mode, locked}], oldest first
+  function pingsCsv(pings) {
+    const rows = pings.map(p => [new Date(p.t).toISOString(), p.lat, p.lon,
+      Math.round(p.acc), p.mode, p.locked ? 'yes' : 'no'].map(csvCell).join(','));
+    return ['time_utc,lat,lon,accuracy_m,mode,pocket_lock', ...rows].join('\n') + '\n';
+  }
+
+  function pingsGpx(pings) {
+    const pts = pings.map(p =>
+      `<wpt lat="${p.lat}" lon="${p.lon}"><time>${new Date(p.t).toISOString()}</time>` +
+      `<desc>${p.mode}${p.locked ? ', pocket lock' : ''}, accuracy ${Math.round(p.acc)} m</desc></wpt>`).join('\n');
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      '<gpx version="1.1" creator="Walk Tracker" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+      pts + '\n</gpx>\n';
+  }
+
+  return { metres, newWalk, elapsed, pause, resume, addFix, clock, miles, pace, segments, gpx,
+    PING_MS, pingDue, pingsCsv, pingsGpx };
 })();
 
 if (typeof module !== 'undefined') module.exports = Track;

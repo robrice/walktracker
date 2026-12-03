@@ -9,14 +9,18 @@ let lastSave = 0;
 
 // ---------- saved walks (IndexedDB, stays on this phone) ----------
 const db = new Promise((ok, fail) => {
-  const req = indexedDB.open('walks', 1);
-  req.onupgradeneeded = () => req.result.createObjectStore('walks', { keyPath: 'id' });
+  const req = indexedDB.open('walks', 2);
+  req.onupgradeneeded = () => {
+    const d = req.result;
+    if (!d.objectStoreNames.contains('walks')) d.createObjectStore('walks', { keyPath: 'id' });
+    if (!d.objectStoreNames.contains('pings')) d.createObjectStore('pings', { keyPath: 't' });
+  };
   req.onsuccess = () => ok(req.result);
   req.onerror = () => fail(req.error);
 });
-async function store(mode, op) {
-  const tx = (await db).transaction('walks', mode);
-  const req = op(tx.objectStore('walks'));
+async function store(mode, op, name = 'walks') {
+  const tx = (await db).transaction(name, mode);
+  const req = op(tx.objectStore(name));
   return new Promise((ok, fail) => {
     tx.oncomplete = () => ok(req.result);
     tx.onerror = tx.onabort = () => fail(tx.error);
@@ -64,8 +68,12 @@ function showHere(fix) {
 // ---------- screen and GPS ----------
 const say = text => { $('status').textContent = text; };
 
+// the screen stays on while the app is showing and either a walk is recording
+// or the 5-minute position log is on (iOS stops web apps once the screen locks)
+const wantAwake = () => document.visibilityState === 'visible' &&
+  ((walk && walk.state === 'recording') || pingOn);
 async function keepAwake() {
-  if (!walk || walk.state !== 'recording' || document.visibilityState !== 'visible') return;
+  if (!wantAwake() || (wakeLock && !wakeLock.released)) return;
   try {
     wakeLock = await navigator.wakeLock.request('screen');
   } catch (e) {
@@ -110,7 +118,7 @@ function onGpsError(err) {
     say('Location is blocked. Allow it in Settings > Privacy & Security > Location Services.');
     stopGps();
     if (walk) { Track.pause(walk, Date.now()); saveCurrent(true); }
-    letSleep();
+    letSleep(); keepAwake();
     render();
   } else {
     say('Searching for GPS…');
@@ -148,7 +156,7 @@ $('start').onclick = () => {
 };
 $('pause').onclick = () => {
   Track.pause(walk, Date.now());
-  stopGps(); letSleep(); saveCurrent(true); say('Paused'); render();
+  stopGps(); letSleep(); keepAwake(); saveCurrent(true); say('Paused'); render();
 };
 $('resume').onclick = () => {
   Track.resume(walk, Date.now());
@@ -172,6 +180,7 @@ $('finish').onclick = async () => {
   }
   walk = null;
   localStorage.removeItem(SAVE_KEY);
+  letSleep(); keepAwake();
   render();
 };
 $('close').onclick = () => {
@@ -180,9 +189,10 @@ $('close').onclick = () => {
   say('Ready');
   render();
 };
-$('export').onclick = async () => {
-  const name = `walk-${new Date(viewing.started).toISOString().slice(0, 10)}.gpx`;
-  const file = new File([Track.gpx(viewing)], name, { type: 'application/gpx+xml' });
+$('export').onclick = () => shareText(
+  `walk-${new Date(viewing.started).toISOString().slice(0, 10)}.gpx`, Track.gpx(viewing), 'application/gpx+xml');
+async function shareText(name, text, type) {
+  const file = new File([text], name, { type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     await navigator.share({ files: [file] }).catch(() => {});
   } else {
@@ -192,7 +202,7 @@ $('export').onclick = async () => {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
-};
+}
 
 async function showHistory() {
   const walks = (await store('readonly', s => s.getAll())).reverse();
@@ -241,13 +251,96 @@ $('unlock').addEventListener('pointerdown', () => {
 });
 for (const type of ['pointerup', 'pointercancel', 'pointerleave']) $('unlock').addEventListener(type, release);
 
+// ---------- 5-minute position log: runs in every mode (idle, walking, paused, viewing, pocket lock) ----------
+let pingOn = localStorage.getItem('walk.pinglog') !== 'off';
+let lastPing = +localStorage.getItem('walk.lastping') || 0;
+let pinging = false;
+let pingStarted = 0;
+let retryAt = 0;
+
+const hhmm = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const currentMode = () => (viewing ? 'viewing' : walk ? walk.state : 'idle');
+
+function pingTick() {
+  const now = Date.now();
+  if (!pingOn || document.visibilityState !== 'visible' || !navigator.geolocation) return;
+  if (pinging && now - pingStarted < 60000) return; // a stuck request is given up after a minute
+  if (!Track.pingDue(lastPing, now) || now < retryAt) return;
+  pinging = true;
+  pingStarted = now;
+  const started = now;
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const p = {
+      t: Date.now(), lat: +pos.coords.latitude.toFixed(6), lon: +pos.coords.longitude.toFixed(6),
+      acc: pos.coords.accuracy, mode: currentMode(), locked: !$('pocket').hidden,
+    };
+    try {
+      await store('readwrite', s => s.put(p), 'pings');
+      lastPing = started; // cadence runs from when the request began, so it does not drift
+      localStorage.setItem('walk.lastping', String(lastPing));
+    } catch (e) {
+      retryAt = Date.now() + 30000;
+    }
+    pinging = false;
+    updateLogBar();
+  }, err => {
+    pinging = false;
+    retryAt = Date.now() + (err.code === 1 ? 60000 : 30000);
+    if (err.code === 1) say('Position log: location is blocked. Allow it in Settings > Privacy & Security > Location Services.');
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+}
+
+async function updateLogBar() {
+  let n = 0;
+  try { n = await store('readonly', s => s.count(), 'pings'); } catch (e) {}
+  $('logText').textContent = pingOn
+    ? `Position log: every 5 min · ${lastPing ? 'last ' + hhmm(lastPing) : 'waiting for first fix'} · ${n} saved`
+    : `Position log is off · ${n} saved`;
+}
+
+async function showLog() {
+  const pings = (await store('readonly', s => s.getAll(), 'pings')).sort((x, y) => x.t - y.t);
+  $('logInfo').textContent = `${pings.length} point${pings.length === 1 ? '' : 's'} saved on this phone. ` +
+    (pingOn ? 'Logging every 5 minutes while the app is open on screen.' : 'Logging is off.');
+  $('logToggle').textContent = pingOn ? 'Turn off' : 'Turn on';
+  $('loglist').replaceChildren(...pings.slice(-100).reverse().map(p => {
+    const li = document.createElement('li');
+    const when = new Date(p.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    li.textContent = `${when}  ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}\n±${Math.round(p.acc * 3.28084)} ft · ${p.mode}${p.locked ? ' · pocket lock' : ''}`;
+    return li;
+  }));
+  $('logsheet').hidden = false;
+}
+$('logBtn').onclick = showLog;
+$('logClose').onclick = () => { $('logsheet').hidden = true; };
+$('logToggle').onclick = () => {
+  pingOn = !pingOn;
+  localStorage.setItem('walk.pinglog', pingOn ? 'on' : 'off');
+  if (pingOn) { keepAwake(); pingTick(); } else { letSleep(); keepAwake(); }
+  updateLogBar(); showLog();
+};
+const allPings = async () => (await store('readonly', s => s.getAll(), 'pings')).sort((x, y) => x.t - y.t);
+$('logCsv').onclick = async () => shareText(`position-log-${new Date().toISOString().slice(0, 10)}.csv`,
+  Track.pingsCsv(await allPings()), 'text/csv');
+$('logGpx').onclick = async () => shareText(`position-log-${new Date().toISOString().slice(0, 10)}.gpx`,
+  Track.pingsGpx(await allPings()), 'application/gpx+xml');
+$('logClear').onclick = async () => {
+  if (!confirm('Delete every saved position point?')) return;
+  await store('readwrite', s => s.clear(), 'pings');
+  updateLogBar(); showLog();
+};
+setInterval(pingTick, 1000);
+
 // ---------- app lifecycle ----------
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { saveCurrent(true); return; }
   if (walk && walk.state === 'recording') {
-    stopGps(); startGps(); keepAwake(); // iOS drops both while the app is hidden
+    stopGps(); startGps(); // iOS drops both while the app is hidden
   }
+  keepAwake();
+  pingTick();
 });
+document.addEventListener('pointerdown', () => keepAwake());
 window.addEventListener('pagehide', () => saveCurrent(true));
 setInterval(() => { if (walk && walk.state === 'recording') { render(); saveCurrent(); } }, 1000);
 
@@ -264,5 +357,8 @@ try {
   localStorage.removeItem(SAVE_KEY);
 }
 render();
+updateLogBar();
+keepAwake();
+pingTick();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
